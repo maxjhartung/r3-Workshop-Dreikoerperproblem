@@ -1,0 +1,5 @@
+dependencies:
+  # die neueste Auswertung der Zeitschritt-Studie (nur ihr output/)
+  - find_latest: {path: threebody/energy, tags: study/rk4-dt}
+    source: output
+    destination: energy

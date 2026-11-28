@@ -1,0 +1,7 @@
+# Pythagoreisches Problem: Massen 3, 4, 5 starten in Ruhe, enge Begegnungen.
+# Ein fester Zeitschritt versagt hier. Woran sieht man es im Energiefehler?
+start: pythagorean    # figure8 | lagrange | pythagorean
+integrator: verlet    # euler | verlet | rk4
+dt: 0.001
+t_end: 70
+save_every: 10

@@ -1,0 +1,2 @@
+path: threebody/simulation
+tags: [pythagorean, verlet, dt-0.001]

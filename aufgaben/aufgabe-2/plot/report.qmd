@@ -1,0 +1,109 @@
+---
+title: "Abbildung: Energiefehler"
+format:
+  html:
+    embed-resources: true     # eine einzige HTML-Datei, Bilder eingebettet
+    code-fold: true           # Code ist da, aber eingeklappt
+    toc: false
+execute:
+  warning: false
+lang: de
+jupyter: python3
+---
+
+```{python}
+#| output: false
+import os
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import yaml
+
+job_id = os.environ.get("R3_JOB_ID", "(Entwurf, nicht committet)")
+job_dir = Path(os.environ.get("R3_JOB_DIR", "."))
+meta = yaml.safe_load(open(job_dir / "metadata.yaml"))
+deps = yaml.safe_load(open(job_dir / "r3.yaml"))["dependencies"]
+energy_dep = next((d for d in deps if d.get("destination") == "energy"), {})
+energy_id = energy_dep.get("job", "(noch nicht festgelegt)")
+
+summary = pd.read_csv("energy/summary.csv")
+NAMES = {"euler": "Euler", "verlet": "Verlet", "rk4": "RK4"}
+summary["Lauf"] = [f"{NAMES.get(i, i)} · dt {dt:g}".replace(".", ",") for i, dt in zip(summary["integrator"], summary["dt"])]
+
+# Wer liegt wann vorn? Größter Fehler bis t, auf ein gemeinsames Zeitraster gelegt
+curves = {r["Lauf"]: np.load(f"energy/{r['job']}.npz") for _, r in summary.iterrows()}
+t_common = np.linspace(1, min(c["t"][-1] for c in curves.values()), 2000)
+worst = {k: np.interp(t_common, c["t"], np.maximum.accumulate(c["rel_error"])) for k, c in curves.items()}
+names = list(worst)
+leader = np.array([names[i] for i in np.argmin(np.vstack(list(worst.values())), axis=0)])
+changes = [(t_common[i], leader[i]) for i in range(1, len(leader)) if leader[i] != leader[i - 1]]
+if changes:
+    verlauf = (f"Am Anfang liegt {leader[0]} vorn, "
+               + ", ".join(f"ab t ≈ {t:.0f} {who}" for t, who in changes) + ".")
+else:
+    verlauf = f"{leader[0]} liegt über die ganze Zeit vorn."
+
+checks = [
+    ("Energie-Auswertung gefunden", Path("energy/summary.csv").exists(),
+     f"find_latest hat Job `{str(energy_id)[:8]}…` eingebunden"),
+    ("Abbildung geschrieben", Path("output/energy_error.png").exists(),
+     "`output/energy_error.png` ist da"),
+    ("Alle Läufe im Bild", len(curves) == len(summary),
+     f"{len(curves)} Kurven für {len(summary)} Läufe in summary.csv"),
+]
+n_ok = sum(ok for _, ok, _ in checks)
+ergebnis = (f"alle {len(checks)} Prüfungen bestanden." if n_ok == len(checks)
+            else f"nur {n_ok} von {len(checks)} Prüfungen bestanden!")
+```
+
+::: {.callout-note title="Was in diesem Job passiert"}
+```{python}
+#| output: asis
+print(f"""
+- **Eingabe:** die neueste Energie-Auswertung (per `find_latest` auf `threebody/energy`, beim Commit
+  festgelegt auf Job `{str(energy_id)[:8]}…`) mit {len(summary)} Läufen.
+- **Rechnung:** keine. Der Job liest nur die gespeicherten Fehler und zeichnet sie.
+- **Gespeichert:** `output/energy_error.png` und dieser Bericht.
+- **Ergebnis:** {verlauf}
+- **Prüfungen:** {ergebnis}
+""")
+```
+:::
+
+## Abbildung
+
+![Größter relativer Energiefehler bis zur Zeit t, ein Lauf pro Kurve (logarithmische Achse). Die gestrichelte Linie markiert t = 100: Wer nur bis dahin rechnet, sieht den späteren Verlauf nicht.](output/energy_error.png){width=100%}
+
+## Daten hinter der Abbildung
+
+```{python}
+#| output: asis
+print("| Lauf | Fehler bis t = 100 | Fehler gesamt | Simulation |\n|---|--:|--:|---|")
+for _, r in summary.sort_values("error_max").iterrows():
+    print(f"| {r['Lauf']} | {r['error_t100']:.1e} | {r['error_max']:.1e} | `{r['job'][:8]}…` |")
+```
+
+## Prüfungen
+
+```{python}
+#| output: asis
+print("| | Prüfung | Was geprüft wurde |\n|:-:|----------|------------------------------|")
+for name, ok, detail in checks:
+    print(f"| {'✅' if ok else '❌'} | {name} | {detail} |")
+```
+
+## Herkunft (von r3 festgehalten)
+
+```{python}
+#| output: asis
+print(f"""
+| | |
+|---|---|
+| Job-ID | `{job_id}` |
+| path | `{meta['path']}` |
+| Tags | {', '.join(f'`{tag}`' for tag in meta.get('tags', []))} |
+| Energie-Auswertung | `{energy_id}` |
+| Stammbaum | Abbildung → Energie-Auswertung → {len(summary)} Simulationen → Paket-Commit |
+""")
+```

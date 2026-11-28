@@ -1,0 +1,4 @@
+dependencies:
+  - find_latest: {path: threebody/energy}
+    source: output
+    destination: energy

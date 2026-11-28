@@ -1,0 +1,3 @@
+path: threebody/simulation
+tags: [figure8, rk4, dt-0.05]
+version: 1

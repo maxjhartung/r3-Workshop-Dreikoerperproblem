@@ -1,0 +1,9 @@
+dependencies:
+  # alle Simulationen des pythagoreischen Problems
+  - find_all: {path: threebody/simulation, tags: pythagorean}
+    destination: runs
+    recursive_checkout: false
+  # dasselbe Paket, für die Funktionen load_trajectory und energy
+  - repository: https://github.com/maxjhartung/jDPG-r3-Workshop.git
+    branch: main
+    destination: sim

@@ -1,0 +1,175 @@
+---
+title: "Simulation"
+format:
+  html:
+    embed-resources: true     # eine einzige HTML-Datei, Bilder eingebettet
+    code-fold: true           # Code ist da, aber eingeklappt
+    toc: false
+execute:
+  warning: false
+lang: de
+jupyter: python3
+---
+
+```{python}
+#| output: false
+import os
+import sys
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import numpy as np
+import yaml
+
+sys.path.insert(0, "sim")                    # das Paket aus der Git-Abhängigkeit
+from threebody import initial_conditions, load_trajectory
+
+job_id = os.environ.get("R3_JOB_ID", "(Entwurf, nicht committet)")
+# metadata.yaml und die eingefrorene r3.yaml (mit dem exakten Git-Commit) liegen im Store
+job_dir = Path(os.environ.get("R3_JOB_DIR", "."))
+meta = yaml.safe_load(open(job_dir / "metadata.yaml"))
+deps = yaml.safe_load(open(job_dir / "r3.yaml"))["dependencies"]
+package = next((d for d in deps if "repository" in d), {"repository": "?"})
+
+config = yaml.safe_load(open("config.yaml"))
+d = load_trajectory("output/trajectory.npz")
+t, x, v, m = d["t"], d["x"], d["v"], d["m"]
+
+preset = initial_conditions.PRESETS.get(config["start"], {})
+INTEGRATORS = {
+    "euler": "der einfachste Schritt, 1 Kraftauswertung. Die Energie driftet schnell weg.",
+    "verlet": "Velocity-Verlet, symplektisch: Der Energiefehler bleibt auch über lange Zeit beschränkt.",
+    "rk4": "Runge-Kutta 4. Ordnung, 4 Kraftauswertungen pro Schritt: kurzfristig sehr genau, "
+           "die Energie driftet aber langsam.",
+}
+PERIOD = {"figure8": 6.3259, "lagrange": 8.27}   # Umlaufzeit, falls die Bahn periodisch ist
+period = PERIOD.get(config["start"])
+n_steps = round(config["t_end"] / config["dt"])
+de = lambda n: f"{n:,}".replace(",", ".")      # 40000 -> 40.000
+
+# Prüfungen: Ist der Lauf vollständig und passt die Datei zu den Parametern?
+info = d["info"]
+expected = n_steps // config["save_every"] + 1
+size = Path("output/trajectory.npz").stat().st_size / 1024
+checks = [
+    ("Datei geschrieben", size > 0,
+     f"`output/trajectory.npz` ist da ({size:.0f} KB)"),
+    ("Bis zum Ende gerechnet", abs(t[-1] - config["t_end"]) < config["dt"] * config["save_every"],
+     f"letzter Zeitpunkt t = {t[-1]:g}, verlangt war t_end = {config['t_end']:g}"),
+    ("Alle Zeitpunkte da", abs(len(t) - expected) <= 1,
+     f"{de(len(t))} gespeichert, erwartet {de(expected)} (Schritte ÷ save_every + Startpunkt)"),
+    ("Keine kaputten Zahlen", bool(np.isfinite(x).all() and np.isfinite(v).all()),
+     "kein NaN oder Unendlich in Orten und Geschwindigkeiten"),
+    ("Datei passt zu config.yaml",
+     info.get("integrator") == config["integrator"] and bool(np.isclose(info.get("dt", -1), config["dt"])),
+     f"in der Datei steht {info.get('integrator')}, dt = {info.get('dt')}"),
+]
+n_ok = sum(ok for _, ok, _ in checks)
+ergebnis = (f"alle {len(checks)} Prüfungen bestanden, der Lauf ist vollständig." if n_ok == len(checks)
+            else f"nur {n_ok} von {len(checks)} Prüfungen bestanden, bitte nicht auswerten!")
+umlaeufe = f" oder etwa {config['t_end'] / period:.0f} Umläufe" if period else ""
+```
+
+::: {.callout-note title="Was in diesem Job passiert"}
+```{python}
+#| output: asis
+print(f"""
+- **Startpunkt `{config['start']}`:** {preset.get('description', 'eigene Anfangswerte.')}
+  Massen: {', '.join(f'{mi:g}' for mi in m)}.
+- **Integrator `{config['integrator']}`:** {INTEGRATORS.get(config['integrator'], 'eigener Integrator.')}
+- **Zeit:** von t = 0 bis t = {config['t_end']:g} in Schritten von dt = {config['dt']:g}, also
+  {de(n_steps)} Schritte{umlaeufe}.
+- **Gespeichert:** jeder {config['save_every']}. Schritt, also {de(len(t))} Zeitpunkte
+  (Orte, Geschwindigkeiten, Massen) in `output/trajectory.npz`.
+- **Ergebnis:** {ergebnis} (Details unter „Prüfungen“)
+""")
+```
+:::
+
+## Bahnen
+
+```{python}
+#| fig-cap: "Links der Startzustand (Punktgröße ∝ Masse, Pfeil = Geschwindigkeit). Mitte und rechts ein Ausschnitt am Anfang und am Ende des Laufs: grau die ganze Bahn im Ausschnitt, farbig das erste Stück jedes Körpers (Punkt = Anfang, Pfeil = Richtung)."
+window = period if period else config["t_end"] / 10
+colors = ["#1f77b4", "#ff7f0e", "#2ca02c"]
+
+def draw_window(ax, t0, title):
+    mask = (t >= t0) & (t <= t0 + window)
+    seg = (t >= t0) & (t <= t0 + (window / 3 if period else window))
+    for i in range(len(m)):
+        ax.plot(x[mask, i, 0], x[mask, i, 1], color="#cccccc", lw=1, zorder=1)
+    for i in range(len(m)):
+        xs = x[seg, i]
+        ax.plot(xs[:, 0], xs[:, 1], color=colors[i], lw=2.2, zorder=2)
+        ax.scatter(*xs[0], s=25, color=colors[i], zorder=3)
+        ax.annotate("", xy=xs[-1], xytext=xs[-2],
+                    arrowprops=dict(arrowstyle="-|>", color=colors[i], lw=2, mutation_scale=14))
+    ax.set_title(title, fontsize=10)
+
+fig, axes = plt.subplots(1, 3, figsize=(10, 3.6))
+ax = axes[0]
+for i in range(len(m)):
+    ax.scatter(*x[0, i], s=120 * m[i] / m.max(), color=colors[i], zorder=3, label=f"Körper {i + 1}")
+    if np.linalg.norm(v[0, i]) > 0:
+        ax.quiver(*x[0, i], *v[0, i], color=colors[i], angles="xy", scale_units="xy", scale=2,
+                  width=0.012, zorder=2)
+ax.set_title("Start, t = 0" + ("" if np.any(v[0]) else " (alle in Ruhe)"), fontsize=10)
+pts = np.vstack([x[0], x[0] + v[0] / 2])          # Körper und Pfeilspitzen
+center, half = (pts.max(0) + pts.min(0)) / 2, (pts.max(0) - pts.min(0)).max() / 2 * 1.3
+ax.set_xlim(center[0] - half, center[0] + half); ax.set_ylim(center[1] - half, center[1] + half)
+
+suffix = (" (erster Umlauf)", " (letzter Umlauf)") if period else ("", "")
+draw_window(axes[1], 0, f"t = 0 bis {window:.1f}{suffix[0]}")
+draw_window(axes[2], t[-1] - window, f"t = {t[-1] - window:.0f} bis {t[-1]:.0f}{suffix[1]}")
+
+for ax in axes:
+    ax.set_aspect("equal", adjustable="datalim")
+    ax.set_xticks([]); ax.set_yticks([])
+    for s in ax.spines.values():
+        s.set_color("#dddddd")
+fig.legend(*axes[0].get_legend_handles_labels(), loc="lower center", ncol=3, frameon=False)
+fig.tight_layout(rect=(0, 0.08, 1, 1))
+plt.show()
+```
+
+## Prüfungen
+
+```{python}
+#| output: asis
+print("| | Prüfung | Was geprüft wurde |\n|:-:|----------|------------------------------|")
+for name, ok, detail in checks:
+    print(f"| {'✅' if ok else '❌'} | {name} | {detail} |")
+```
+
+## Herkunft (von r3 festgehalten)
+
+```{python}
+#| output: asis
+repo_name = package["repository"].split("/")[-1].removesuffix(".git")
+print(f"""
+| | |
+|---|---|
+| Job-ID | `{job_id}` |
+| path | `{meta['path']}` |
+| Tags | {', '.join(f'`{tag}`' for tag in meta.get('tags', []))} |
+| Paket | `{repo_name}` |
+| Paket-Commit | `{package.get('commit', package.get('branch', '?'))}` |
+| Quelle der Startwerte | {preset.get('source', '–')} |
+""")
+```
+
+## Parameter (config.yaml)
+
+```{python}
+#| output: asis
+MEANING = {
+    "start": "Anfangswerte (Name eines Beispiels im Paket)",
+    "integrator": "Verfahren für einen Zeitschritt",
+    "dt": "Zeitschritt",
+    "t_end": "Simulationsdauer",
+    "save_every": "nur jeden n-ten Schritt speichern",
+}
+print("| Parameter | Wert | Bedeutung |\n|---|---|---|")
+for k, val in config.items():
+    print(f"| `{k}` | {val} | {MEANING.get(k, '')} |")
+```

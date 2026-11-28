@@ -1,0 +1,7 @@
+# Alle Parameter des Laufs. Jede Zeile wird zu einer Option von `threebody`.
+# Variante zu Aufgabe 1: genau EIN Parameter ist anders (integrator).
+start: figure8        # figure8 | lagrange | pythagorean
+integrator: rk4       # vorher: verlet
+dt: 0.05
+t_end: 2000           # ca. 300 Umläufe der Acht
+save_every: 4         # jeden 4. Schritt speichern (≈ 30 Punkte pro Umlauf)

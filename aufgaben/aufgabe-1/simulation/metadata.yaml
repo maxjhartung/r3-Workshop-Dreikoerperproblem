@@ -1,0 +1,3 @@
+path: threebody/simulation/verlet
+tags: [figure8, verlet, dt-0.05]
+version: 1

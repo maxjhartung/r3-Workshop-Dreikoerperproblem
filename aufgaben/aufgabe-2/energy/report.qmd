@@ -1,0 +1,161 @@
+---
+title: "Energie-Auswertung"
+format:
+  html:
+    embed-resources: true     # eine einzige HTML-Datei, Bilder eingebettet
+    code-fold: true           # Code ist da, aber eingeklappt
+    toc: false
+execute:
+  warning: false
+lang: de
+jupyter: python3
+---
+
+```{python}
+#| output: false
+import json
+import os
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import yaml
+
+job_id = os.environ.get("R3_JOB_ID", "(Entwurf, nicht committet)")
+# metadata.yaml und die eingefrorene r3.yaml (mit exakten IDs und Commits) liegen im Store
+job_dir = Path(os.environ.get("R3_JOB_DIR", "."))
+meta = yaml.safe_load(open(job_dir / "metadata.yaml"))
+deps = yaml.safe_load(open(job_dir / "r3.yaml"))["dependencies"]
+package = next((d for d in deps if "repository" in d), {"repository": "?"})
+query = next((d["find_all"] for d in deps if "find_all" in d), {})
+
+summary = pd.read_csv("output/summary.csv")
+NAMES = {"euler": "Euler", "verlet": "Verlet", "rk4": "RK4"}
+summary["Lauf"] = [f"{NAMES.get(i, i)} · dt {dt:g}".replace(".", ",") for i, dt in zip(summary["integrator"], summary["dt"])]
+
+# Parameter jeder Simulation stehen in ihrer Trajektorie (nur das kleine Feld "info" wird gelesen)
+runs = sorted(Path("runs").iterdir())
+infos = {}
+for run in runs:
+    with np.load(run / "output" / "trajectory.npz") as f:
+        infos[run.name] = json.loads(str(f["info"]))
+starts = sorted({i.get("start", "?") for i in infos.values()})
+t_ends = sorted({i["t_end"] for i in infos.values()})
+
+best_all = summary.loc[summary["error_max"].idxmin()]
+best_100 = summary.loc[summary["error_t100"].idxmin()]
+de = lambda n: f"{n:g}".replace(".", ",")
+plural = lambda n, eins, viele: f"{n} {eins if n == 1 else viele}"
+short = max(t_ends) <= 100                        # Läufe kürzer als t = 100: kein Vergleich "bis t = 100"
+
+# Prüfungen
+files = {p.stem for p in Path("output").glob("*.npz")}
+errors = [np.load(f"output/{j}.npz")["rel_error"] for j in summary["job"]]
+checks = [
+    ("Läufe gefunden", len(runs) > 0,
+     f"{plural(len(runs), 'Simulation', 'Simulationen')} über find_all eingebunden"),
+    ("Jeder Lauf ausgewertet", set(summary["job"]) == {r.name for r in runs} and set(summary["job"]) <= files,
+     f"{plural(len(summary), 'Zeile', 'Zeilen')} in summary.csv und je Lauf eine Datei output/&lt;job-id&gt;.npz"),
+    ("Läufe vergleichbar", len(starts) == 1 and len(t_ends) == 1,
+     f"Startpunkt {', '.join(starts)}, Dauer t_end = {', '.join(de(t) for t in t_ends)}"),
+    ("Keine kaputten Zahlen", all(np.isfinite(e).all() for e in errors),
+     "kein NaN oder Unendlich im Energiefehler"),
+    ("Fehler beginnt bei null", all(e[0] == 0 for e in errors),
+     "bei t = 0 ist der Fehler genau 0, die Rechnung startet also beim richtigen Wert"),
+]
+n_ok = sum(ok for _, ok, _ in checks)
+ergebnis = (f"alle {len(checks)} Prüfungen bestanden." if n_ok == len(checks)
+            else f"nur {n_ok} von {len(checks)} Prüfungen bestanden, bitte nicht verwenden!")
+if len(summary) == 1:
+    err = best_all["error_max"]
+    sieger = (f"ein Lauf, größter Fehler {err:.1e}."
+              + (" Das ist kein kleiner Fehler mehr: Mit diesem Zeitschritt taugt die Rechnung nicht."
+                 if err > 0.1 else ""))
+elif best_all["job"] == best_100["job"] or short:
+    sieger = f"{best_all['Lauf']} hat über die ganze Laufzeit den kleinsten Fehler."
+else:
+    sieger = (f"Bis t = 100 ist {best_100['Lauf']} am genauesten, über die ganze Laufzeit aber "
+              f"{best_all['Lauf']}. Wer nur kurz rechnet, zieht den falschen Schluss.")
+```
+
+::: {.callout-note title="Was in diesem Job passiert"}
+```{python}
+#| output: asis
+tags = query.get("tags")
+print(f"""
+- **Eingabe:** {plural(len(runs), 'Simulation', 'Simulationen')}, beim Commit per `find_all` festgelegt
+  (path `{query.get('path', '?')}`{f', Tag `{tags}`' if tags else ''}). Startpunkt `{', '.join(starts)}`,
+  jeweils bis t = {', '.join(de(t) for t in t_ends)}.
+- **Rechnung:** Für jeden Zeitpunkt die Gesamtenergie E = kinetische + potentielle Energie und daraus der
+  relative Fehler |E(t) − E(0)| / |E(0)|. Physikalisch ist E exakt erhalten, jede Abweichung ist ein
+  Fehler des Integrators.
+- **Gespeichert:** je Lauf `output/<job-id>.npz` (Zeit und Fehler) und eine Übersicht `output/summary.csv`.
+- **Ergebnis:** {sieger}
+- **Prüfungen:** {ergebnis}
+""")
+```
+:::
+
+## Fehler je Lauf
+
+```{python}
+#| fig-cap: "Größter relativer Energiefehler je Lauf (dunkel: ganze Laufzeit, hell: nur bis t = 100), logarithmische Achse. Kürzer ist besser."
+order = summary.sort_values("error_max", ascending=False)
+y = np.arange(len(order))
+fig, ax = plt.subplots(figsize=(7, 0.55 * len(order) + 1))
+if short:
+    ax.barh(y, order["error_max"], height=0.5, color="#2171b5", label="ganze Laufzeit")
+else:
+    ax.barh(y + 0.2, order["error_t100"], height=0.38, color="#9ecae1", label="bis t = 100")
+    ax.barh(y - 0.2, order["error_max"], height=0.38, color="#2171b5", label="ganze Laufzeit")
+lo, hi = order[["error_t100", "error_max"]].min().min(), order["error_max"].max()
+ax.set_xlim(lo / 3, hi * 3)
+ax.set_yticks(y, order["Lauf"])
+ax.set_xscale("log")
+ax.set_xlabel("relativer Energiefehler")
+ax.spines[["top", "right"]].set_visible(False)
+ax.legend(frameon=False, loc="lower center", bbox_to_anchor=(0.5, 1.0), ncol=2, fontsize=9)
+plt.show()
+```
+
+## Ergebnis (output/summary.csv)
+
+```{python}
+#| output: asis
+print("| Lauf | Kraftauswertungen pro Zeiteinheit | Fehler bis t = 100 | Fehler gesamt | Simulation |")
+print("|---|--:|--:|--:|---|")
+for _, r in summary.sort_values("error_max").iterrows():
+    print(f"| {r['Lauf']} | {r['force_evals_per_time']:.0f} | {r['error_t100']:.1e} | "
+          f"{r['error_max']:.1e} | `{r['job'][:8]}…` |")
+```
+
+Kraftauswertungen pro Zeiteinheit sind ein Maß für den Rechenaufwand: Ein fairer Vergleich setzt
+gleich teure Läufe nebeneinander.
+
+## Prüfungen
+
+```{python}
+#| output: asis
+print("| | Prüfung | Was geprüft wurde |\n|:-:|----------|------------------------------|")
+for name, ok, detail in checks:
+    print(f"| {'✅' if ok else '❌'} | {name} | {detail} |")
+```
+
+## Herkunft (von r3 festgehalten)
+
+```{python}
+#| output: asis
+repo_name = package["repository"].split("/")[-1].removesuffix(".git")
+sims = ", ".join(f"`{r.name[:8]}…` ({infos[r.name]['integrator']}, dt {infos[r.name]['dt']:g})" for r in runs)
+print(f"""
+| | |
+|---|---|
+| Job-ID | `{job_id}` |
+| path | `{meta['path']}` |
+| Tags | {', '.join(f'`{tag}`' for tag in meta.get('tags', []))} |
+| Simulationen | {sims} |
+| Paket | `{repo_name}` |
+| Paket-Commit | `{package.get('commit', package.get('branch', '?'))}` |
+""")
+```

@@ -1,0 +1,197 @@
+---
+title: "Energie-Auswertung: Zeitschritt-Studie"
+format:
+  html:
+    embed-resources: true     # eine einzige HTML-Datei, Bilder eingebettet
+    code-fold: true           # Code ist da, aber eingeklappt
+    toc: false
+execute:
+  warning: false
+lang: de
+jupyter: python3
+---
+
+```{python}
+#| output: false
+import json
+import os
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import yaml
+
+job_id = os.environ.get("R3_JOB_ID", "(Entwurf, nicht committet)")
+# metadata.yaml und die eingefrorene r3.yaml (mit exakten IDs und Commits) liegen im Store
+job_dir = Path(os.environ.get("R3_JOB_DIR", "."))
+meta = yaml.safe_load(open(job_dir / "metadata.yaml"))
+deps = yaml.safe_load(open(job_dir / "r3.yaml"))["dependencies"]
+package = next((d for d in deps if "repository" in d), {"repository": "?"})
+query = next((d["find_all"] for d in deps if "find_all" in d), {})
+
+summary = pd.read_csv("output/summary.csv").sort_values("dt").reset_index(drop=True)
+conv = pd.read_csv("output/convergence.csv")
+de = lambda n: f"{n:g}".replace(".", ",")              # 0.005 -> 0,005
+dez = lambda n, spec: format(n, spec).replace(".", ",")  # 4.03 -> 4,0
+plural = lambda n, eins, viele: f"{n} {eins if n == 1 else viele}"
+summary["Lauf"] = [f"dt {de(dt)}" for dt in summary["dt"]]
+
+# Parameter jeder Simulation stehen in ihrer Trajektorie (nur das kleine Feld "info" wird gelesen)
+runs = sorted(Path("runs").iterdir())
+infos = {}
+for run in runs:
+    with np.load(run / "output" / "trajectory.npz") as f:
+        infos[run.name] = json.loads(str(f["info"]))
+starts = sorted({i.get("start", "?") for i in infos.values()})
+t_ends = sorted({i["t_end"] for i in infos.values()})
+integrators = sorted({i["integrator"] for i in infos.values()})
+NAMES = {"euler": "Euler", "verlet": "Verlet", "rk4": "RK4"}
+EXPECTED_ORDER = {"euler": 1, "verlet": 2, "rk4": 4}   # Fehler ∝ dt^p für kleine dt
+p_expected = EXPECTED_ORDER.get(integrators[0]) if len(integrators) == 1 else None
+name = NAMES.get(integrators[0], integrators[0]) if len(integrators) == 1 else "?"
+short = max(t_ends) <= 100                        # Läufe kürzer als t = 100: kein Vergleich "bis t = 100"
+GOOD, BAD = 1e-3, 0.1                             # gut: wie die Warnschwelle der Simulationen; schlecht: > 10 %
+
+# Prüfungen
+files = {p.stem for p in Path("output").glob("*.npz")}
+errors = [np.load(f"output/{j}.npz")["rel_error"] for j in summary["job"]]
+numbers = summary.select_dtypes("number").to_numpy(dtype=float)
+checks = [
+    ("Läufe gefunden", len(runs) > 0,
+     f"{plural(len(runs), 'Simulation', 'Simulationen')} über find_all eingebunden"),
+    ("Jeder Lauf ausgewertet", set(summary["job"]) == {r.name for r in runs} and set(summary["job"]) <= files,
+     f"{plural(len(summary), 'Zeile', 'Zeilen')} in summary.csv und je Lauf eine Datei output/&lt;job-id&gt;.npz"),
+    ("Läufe vergleichbar", len(starts) == 1 and len(t_ends) == 1 and len(integrators) == 1,
+     f"Startpunkt {', '.join(starts)}, Integrator {', '.join(integrators)}, "
+     f"Dauer t_end = {', '.join(de(t) for t in t_ends)}"),
+    ("Jeder Zeitschritt einmal", bool(summary["dt"].is_unique) and len(summary) >= 2,
+     f"dt = {', '.join(de(dt) for dt in summary['dt'])}; für eine Ordnung braucht es mindestens zwei verschiedene"),
+    ("Keine kaputten Zahlen", bool(np.isfinite(numbers).all()) and all(np.isfinite(e).all() for e in errors),
+     "kein NaN oder Unendlich in summary.csv und im Energiefehler der einzelnen Läufe"),
+    ("Fehler beginnt bei null", all(e[0] == 0 for e in errors),
+     "bei t = 0 ist der Fehler genau 0, die Rechnung startet also beim richtigen Wert"),
+]
+n_ok = sum(ok for _, ok, _ in checks)
+ergebnis = (f"alle {len(checks)} Prüfungen bestanden." if n_ok == len(checks)
+            else f"nur {n_ok} von {len(checks)} Prüfungen bestanden, bitte nicht verwenden!")
+
+# Ergebnis in Sätzen, alle Zahlen aus summary.csv und convergence.csv
+saetze = []
+if len(conv):
+    first = conv.iloc[0]                           # das Paar mit den kleinsten Zeitschritten
+    faktor = (summary.loc[summary["job"] == first["job_large"], "error_max"].iloc[0]
+              / summary.loc[summary["job"] == first["job_small"], "error_max"].iloc[0])
+    erwartet = f" (erwartet für {name}: p = {p_expected})" if p_expected else ""
+    saetze.append(f"Von dt {de(first['dt_small'])} auf {de(first['dt_large'])} wächst der größte Fehler "
+                  f"um den Faktor {faktor:.0f}, also wie dt^{dez(first['order_max'], '.1f')}{erwartet}.")
+good = summary[summary["error_max"] < GOOD]
+bad = summary[summary["error_max"] > BAD]
+if len(good):
+    saetze.append(f"Unter {GOOD:.0e} über die ganze Laufzeit bleiben: {', '.join(good['Lauf'])}.")
+if len(bad):
+    saetze.append(f"Mehr als {BAD * 100:.0f} % Energiefehler, also unbrauchbar: {', '.join(bad['Lauf'])}.")
+```
+
+::: {.callout-note title="Was in diesem Job passiert"}
+```{python}
+#| output: asis
+tags = query.get("tags")
+print(f"""
+- **Eingabe:** {plural(len(runs), 'Simulation', 'Simulationen')}, beim Commit per `find_all` festgelegt
+  (path `{query.get('path', '?')}`{f', Tag `{tags}`' if tags else ''}). Startpunkt `{', '.join(starts)}`,
+  Integrator `{', '.join(integrators)}`, jeweils bis t = {', '.join(de(t) for t in t_ends)},
+  Zeitschritte dt = {', '.join(de(dt) for dt in summary['dt'])}.
+- **Rechnung:** Für jeden gespeicherten Zeitpunkt die Gesamtenergie E = kinetische + potentielle Energie
+  und daraus der relative Fehler |E(t) − E(0)| / |E(0)|. Aus je zwei benachbarten Zeitschritten die
+  beobachtete Ordnung p, definiert durch Fehler ∝ dt^p.
+- **Gespeichert:** je Lauf `output/<job-id>.npz` (Zeit und Fehler), die Übersicht `output/summary.csv`
+  und die Ordnungen `output/convergence.csv`.
+- **Ergebnis:** {' '.join(saetze) if saetze else 'nur ein Lauf, keine Ordnung bestimmbar.'}
+- **Prüfungen:** {ergebnis}
+""")
+```
+:::
+
+## Fehler je Zeitschritt
+
+```{python}
+#| fig-cap: "Größter relativer Energiefehler je Zeitschritt (dunkel: ganze Laufzeit, hell: nur bis t = 100), logarithmische Achse. Kürzer ist besser."
+order = summary.sort_values("dt", ascending=False)  # kleinstes dt oben
+y = np.arange(len(order))
+fig, ax = plt.subplots(figsize=(7, 0.55 * len(order) + 1))
+if short:
+    ax.barh(y, order["error_max"], height=0.5, color="#2171b5", label="ganze Laufzeit")
+else:
+    ax.barh(y + 0.2, order["error_t100"], height=0.38, color="#9ecae1", label="bis t = 100")
+    ax.barh(y - 0.2, order["error_max"], height=0.38, color="#2171b5", label="ganze Laufzeit")
+lo, hi = order[["error_t100", "error_max"]].min().min(), order["error_max"].max()
+ax.set_xlim(lo / 3, hi * 3)
+ax.set_yticks(y, order["Lauf"])
+ax.set_xscale("log")
+ax.set_xlabel("relativer Energiefehler")
+ax.spines[["top", "right"]].set_visible(False)
+ax.legend(frameon=False, loc="lower center", bbox_to_anchor=(0.5, 1.0), ncol=2, fontsize=9)
+plt.show()
+```
+
+## Ergebnis (output/summary.csv)
+
+```{python}
+#| output: asis
+print("| Lauf | Schritte | Kraftauswertungen pro Zeiteinheit | Fehler bis t = 100 | Fehler gesamt | "
+      "Fehler am Ende | Simulation |")
+print("|---|--:|--:|--:|--:|--:|---|")
+for _, r in summary.iterrows():
+    steps = f"{round(r['t_end'] / r['dt']):,}".replace(",", ".")
+    print(f"| {r['Lauf']} | {steps} | {r['force_evals_per_time']:.0f} | {r['error_t100']:.1e} | "
+          f"{r['error_max']:.1e} | {r['error_end']:.1e} | `{r['job'][:8]}…` |")
+```
+
+## Beobachtete Ordnung (output/convergence.csv)
+
+```{python}
+#| output: asis
+print("| von dt | auf dt | p bis t = 100 | p ganze Laufzeit |\n|--:|--:|--:|--:|")
+for _, c in conv.iterrows():
+    print(f"| {de(c['dt_small'])} | {de(c['dt_large'])} | {dez(c['order_t100'], '.2f')} | "
+          f"{dez(c['order_max'], '.2f')} |")
+```
+
+```{python}
+#| output: asis
+if p_expected:
+    print(f"Für {name} erwartet man p ≈ {p_expected}, solange dt klein genug ist: Ein halb so großer "
+          f"Zeitschritt macht den Fehler {2 ** p_expected}-mal kleiner. Weicht p deutlich davon ab, ist dt "
+          "zu groß dafür (der Fehler ist dann nicht mehr klein und wächst nicht mehr gleichmäßig), "
+          "oder der Fehler ist so klein, dass Rundungsfehler mitspielen.")
+```
+
+## Prüfungen
+
+```{python}
+#| output: asis
+print("| | Prüfung | Was geprüft wurde |\n|:-:|----------|------------------------------|")
+for check, ok, detail in checks:
+    print(f"| {'✅' if ok else '❌'} | {check} | {detail} |")
+```
+
+## Herkunft (von r3 festgehalten)
+
+```{python}
+#| output: asis
+repo_name = package["repository"].split("/")[-1].removesuffix(".git")
+by_dt = sorted(runs, key=lambda r: infos[r.name]["dt"])
+sims = ", ".join(f"`{r.name[:8]}…` ({infos[r.name]['integrator']}, dt {de(infos[r.name]['dt'])})"
+                 for r in by_dt)
+print(f"""
+| | |
+|---|---|
+| Job-ID | `{job_id}` |
+| path | `{meta['path']}` |
+| Tags | {', '.join(f'`{tag}`' for tag in meta.get('tags', []))} |
+| Simulationen | {sims} |
+| Paket | `{repo_name}` |
+| Paket-Commit | `{package.get('commit', package.get('branch', '?'))}` |
+""")
+```
