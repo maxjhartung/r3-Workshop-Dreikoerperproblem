@@ -32,7 +32,9 @@ for integrator, dt in CELLS:
     config.update(integrator=integrator, dt=dt)
     yaml.safe_dump(config, open(job / "config.yaml", "w"), sort_keys=False)
     yaml.safe_dump({"path": "threebody/simulation",
-                    "tags": ["figure8", integrator, f"dt-{dt:g}", cell_tag]},
+                    "tags": ["figure8", integrator, f"dt-{dt:g}", cell_tag],
+                    "versions": [{"version": "1.0.0",
+                                  "comment": f"Sweep-Zelle: {integrator}, dt {dt:g}"}]},
                    open(job / "metadata.yaml", "w"), sort_keys=False)
     result = subprocess.run(["r3", "commit", str(job)], capture_output=True, text=True)
     if result.returncode != 0:

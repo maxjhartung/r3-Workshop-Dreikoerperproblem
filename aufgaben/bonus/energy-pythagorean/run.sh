@@ -21,3 +21,5 @@ if command -v quarto >/dev/null; then           # 2. Bericht aus den Daten in ou
 else
   echo "quarto nicht gefunden: Bericht übersprungen, die Daten liegen trotzdem in output/"
 fi
+
+echo "done" > output/done                       # 3. Marker: Job ist fertig (foreman zeigt Status "done")

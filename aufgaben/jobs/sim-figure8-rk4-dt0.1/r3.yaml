@@ -1,5 +1,0 @@
-dependencies:
-  # das Simulationspaket; beim Commit wird branch: main zu einer festen Commit-ID
-  - repository: https://github.com/maxjhartung/jDPG-r3-Workshop.git
-    branch: main
-    destination: sim

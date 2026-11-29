@@ -1,7 +1,0 @@
-# Alle Parameter des Laufs. Jede Zeile wird zu einer Option von `threebody`.
-# Zeitschritt-Studie RK4: Kopie von aufgabe-3/sim-rk4, genau EIN Parameter ist anders (dt).
-start: figure8        # figure8 | lagrange | pythagorean
-integrator: rk4       # euler | verlet | rk4
-dt: 0.1               # Zeitschritt (Studie: 0.005 · 0.01 · 0.1 · 0.25 · 0.5; Vorlage: 0.05)
-t_end: 2000           # ca. 300 Umläufe der Acht
-save_every: 4         # jeden 4. Schritt speichern, also alle 0.4 Zeiteinheiten (4 · dt)

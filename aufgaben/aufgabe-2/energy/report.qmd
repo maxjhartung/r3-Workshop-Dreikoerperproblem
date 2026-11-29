@@ -148,11 +148,13 @@ for name, ok, detail in checks:
 #| output: asis
 repo_name = package["repository"].split("/")[-1].removesuffix(".git")
 sims = ", ".join(f"`{r.name[:8]}…` ({infos[r.name]['integrator']}, dt {infos[r.name]['dt']:g})" for r in runs)
+version_text = ", ".join(f"{v['version']} ({v.get('comment', '')})" for v in meta.get("versions", [])) or "–"
 print(f"""
 | | |
 |---|---|
 | Job-ID | `{job_id}` |
 | path | `{meta['path']}` |
+| Version | {version_text} |
 | Tags | {', '.join(f'`{tag}`' for tag in meta.get('tags', []))} |
 | Simulationen | {sims} |
 | Paket | `{repo_name}` |

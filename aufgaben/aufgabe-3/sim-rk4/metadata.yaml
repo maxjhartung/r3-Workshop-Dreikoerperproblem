@@ -1,3 +1,5 @@
 path: threebody/simulation
 tags: [figure8, rk4, dt-0.05]
-version: 1
+versions:
+  - version: 1.0.0
+    comment: "Variante der Simulation: RK4 statt Verlet"

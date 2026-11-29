@@ -1,2 +1,5 @@
 path: threebody/energy
 tags: [analysis, pythagorean]
+versions:
+  - version: 1.0.0
+    comment: "Energiefehler des pythagoreischen Problems"

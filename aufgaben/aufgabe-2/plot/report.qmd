@@ -97,11 +97,13 @@ for name, ok, detail in checks:
 
 ```{python}
 #| output: asis
+version_text = ", ".join(f"{v['version']} ({v.get('comment', '')})" for v in meta.get("versions", [])) or "–"
 print(f"""
 | | |
 |---|---|
 | Job-ID | `{job_id}` |
 | path | `{meta['path']}` |
+| Version | {version_text} |
 | Tags | {', '.join(f'`{tag}`' for tag in meta.get('tags', []))} |
 | Energie-Auswertung | `{energy_id}` |
 | Stammbaum | Abbildung → Energie-Auswertung → {len(summary)} Simulationen → Paket-Commit |
